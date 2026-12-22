@@ -1,0 +1,108 @@
+name: Build Cinemana CTV
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  URL: https://cinemana.shabakaty.cc/CTV
+  ID: PPSA91778
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: kvaps/ProsperoWeb
+          ref: v0.3.1
+          path: src
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: cc-${{ github.run_id }}
+          restore-keys: cc-
+
+      - name: Build from source
+        timeout-minutes: 320
+        env:
+          CCACHE_DIR: /home/runner/.ccache
+          PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
+          CMAKE_C_COMPILER_LAUNCHER: ccache
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+        run: |
+          set -eo pipefail
+          exec > >(tee "$GITHUB_WORKSPACE/build.log") 2>&1
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache clang-18 lld-18 llvm-18 cmake \
+            ninja-build ruby perl python3 gperf unifdef pkg-config autoconf automake libtool \
+            bison flex wget unzip python3-pyelftools python3-venv curl zip file zlib1g-dev g++ \
+            imagemagick librsvg2-bin
+          wget -q https://github.com/ps5-payload-dev/pacbrew-repo/releases/download/v0.41.1/ps5-payload-dev.tar.gz
+          echo "e811bc2e4676c5bb7f80a8fe928d2985dce599996a5ca6b54da3e72699287887  ps5-payload-dev.tar.gz" | sha256sum -c
+          tar --no-same-owner -xzf ps5-payload-dev.tar.gz
+          sudo cp -a opt/ps5-payload-sdk /opt/
+          cd src
+          grep -q 'https://duckduckgo.com/' src/frontend/ps5/ps5_config.h
+          sed -i "s#https://duckduckgo.com/#$URL#g" src/frontend/ps5/ps5_config.h
+          grep -rIl PRWB00001 . --exclude-dir=.git | xargs sed -i "s/PRWB00001/$ID/g"
+          scripts/ps5/build-deps.sh
+          scripts/ps5/fetch-webkit.sh
+          scripts/ps5/build-webkit.sh all
+          cmake -S . -B build-ps5 -DCMAKE_TOOLCHAIN_FILE=$PS5_PAYLOAD_SDK/toolchain/prospero.cmake \
+            -DPROSPEROWEB_FRONTEND=ps5 -DPROSPEROWEB_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-ps5 -j4 --target prosperoweb prosperoweb_native
+          scripts/ps5/package.sh
+          scripts/ps5/native/make-title.sh
+          cp "build-dist/$ID.zip" "$GITHUB_WORKSPACE/title.zip"
+
+      - name: Save compiler cache
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: cc-${{ github.run_id }}
+
+      - name: Brand and verify
+        run: |
+          set -eo pipefail
+          unzip -q title.zip -d out
+          T=$(dirname "$(find out -name eboot.bin | head -1)")
+          test -s "$T/eboot.bin"
+          test -s "$T/sce_sys/param.json"
+          grep -q "\"titleId\": *\"$ID\"" "$T/sce_sys/param.json"
+          python3 -c 'import json,sys
+          p=sys.argv[1]; j=json.load(open(p))
+          n=[v for v in j["localizedParameters"].values() if isinstance(v,dict)]
+          assert n, "no title entry"
+          for v in n: v["titleName"]="Cinemana CTV"
+          json.dump(j,open(p,"w"),indent=2)' "$T/sce_sys/param.json"
+          convert -size 512x512 'xc:#123456' -fill '#ffc43d' -draw 'polygon 190,110 190,310 360,210' \
+            -fill white -font DejaVu-Sans-Bold -pointsize 96 -gravity south -annotate +0+40 CTV \
+            PNG32:"$T/sce_sys/icon0.png"
+          chmod +x "$T/eboot.bin"
+          printf '{ "home_url": "%s", "language": "en" }\n' "$URL" > config.json
+          (cd out && zip -qr ../Cinemana-CTV-PS5.zip .)
+          zip -q Cinemana-CTV-PS5.zip config.json
+          unzip -tq Cinemana-CTV-PS5.zip
+          file "$T/eboot.bin"; ls -l "$T/eboot.bin"
+          sha256sum Cinemana-CTV-PS5.zip | tee SHA256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cinemana-CTV-PS5
+          path: |
+            Cinemana-CTV-PS5.zip
+            SHA256.txt
+
+      - name: Publish release
+        run: >
+          gh release create "build-${{ github.run_number }}" Cinemana-CTV-PS5.zip SHA256.txt
+          --repo "$GITHUB_REPOSITORY" --title "Cinemana CTV build ${{ github.run_number }}"
+          --notes "Based on ProsperoWeb v0.3.1, modified by this repository's workflow (GPL-3.0). Source: https://github.com/kvaps/ProsperoWeb . Not tested on FW 12.00."
+
+      - name: Upload build log
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with: { name: build-log, path: build.log }
