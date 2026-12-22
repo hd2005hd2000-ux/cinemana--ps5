@@ -38,7 +38,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends ccache clang-18 lld-18 llvm-18 cmake \
             ninja-build ruby perl python3 gperf unifdef pkg-config autoconf automake libtool \
             bison flex wget unzip python3-pyelftools python3-venv curl zip file zlib1g-dev g++ \
-            imagemagick librsvg2-bin
+            imagemagick librsvg2-bin nasm yasm
           wget -q https://github.com/ps5-payload-dev/pacbrew-repo/releases/download/v0.41.1/ps5-payload-dev.tar.gz
           echo "e811bc2e4676c5bb7f80a8fe928d2985dce599996a5ca6b54da3e72699287887  ps5-payload-dev.tar.gz" | sha256sum -c
           tar --no-same-owner -xzf ps5-payload-dev.tar.gz
